@@ -667,6 +667,9 @@ func changedInputFields(data []byte, before, after *obi.Config) ([]string, error
 
 	root, _ := source.(map[string]any)
 	var changed []string
+	for _, path := range unsupportedGlobConversionPaths(root, convert.UnsupportedGlobPatterns(before)) {
+		changed = append(changed, path)
+	}
 	if hasAnyPath(root, "attributes.select") && before.Attributes.Select.RequiresV2Review() {
 		changed = append(changed, "attributes.select")
 	}
@@ -1392,6 +1395,75 @@ func migrationDiscoveryExclusionAlias(path string) bool {
 		default:
 			_, ok := services.AllowedAttributeNames[field]
 			return ok
+		}
+	}
+	return false
+}
+
+func unsupportedGlobConversionPaths(root map[string]any, patterns []string) []string {
+	if root == nil || len(patterns) == 0 {
+		return nil
+	}
+	unsupported := make(map[string]struct{}, len(patterns))
+	for _, pattern := range patterns {
+		unsupported[pattern] = struct{}{}
+	}
+
+	var paths []string
+	for _, path := range leafPaths(root, nil) {
+		if !isDiscoveryGlobSelectorPath(path) {
+			continue
+		}
+		value, ok := valueAtPath(root, path)
+		if ok && valueMatchesAny(value, unsupported) {
+			paths = append(paths, formatPath(path))
+		}
+	}
+	return paths
+}
+
+func isDiscoveryGlobSelectorPath(path yamlPath) bool {
+	if len(path) < 4 {
+		return false
+	}
+	section, ok := path[0].(string)
+	if !ok || section != "discovery" {
+		return false
+	}
+	selectors, ok := path[1].(string)
+	if !ok {
+		return false
+	}
+	switch selectors {
+	case "instrument", "exclude_instrument", "default_exclude_instrument":
+	default:
+		return false
+	}
+	if _, ok := path[2].(int); !ok {
+		return false
+	}
+	field, ok := path[3].(string)
+	if !ok {
+		return false
+	}
+	switch field {
+	case "exe_path", "languages", "cmd_args", "k8s_pod_labels", "k8s_pod_annotations":
+		return true
+	}
+	_, ok = services.AllowedAttributeNames[field]
+	return ok
+}
+
+func valueMatchesAny(value any, patterns map[string]struct{}) bool {
+	switch value := value.(type) {
+	case string:
+		_, ok := patterns[value]
+		return ok
+	case []any:
+		for _, item := range value {
+			if valueMatchesAny(item, patterns) {
+				return true
+			}
 		}
 	}
 	return false

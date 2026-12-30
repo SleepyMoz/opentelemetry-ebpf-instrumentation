@@ -1882,6 +1882,49 @@ otel_traces_export:
 	)
 }
 
+func TestMigrateConfigRejectsUnsupportedGlobConversion(t *testing.T) {
+	input := []byte(`
+executable_path: "^/srv/api$"
+discovery:
+  exclude_instrument:
+    - exe_path: "/srv/é?"
+  default_exclude_instrument: []
+otel_traces_export:
+  endpoint: http://collector:4317
+`)
+	_, _, err := migrateConfig(input)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "discovery.exclude_instrument[0].exe_path")
+
+	output, report, partial, err := migrateConfigForModeWithOptions(
+		input,
+		validationModeStandalone,
+		migrationOptions{allowPartial: true},
+	)
+	require.NoError(t, err)
+	require.True(t, partial)
+	require.Contains(t, report, "discovery.exclude_instrument[0].exe_path")
+
+	doc, _, err := schema.ParseStandaloneYAML(output)
+	require.NoError(t, err)
+	runtimeConfig, err := convert.DocumentToRuntime(doc)
+	require.NoError(t, err)
+	require.NotEmpty(t, runtimeConfig.Discovery.ExcludeServices)
+}
+
+func TestMigrateConfigAcceptsRepresentableUnicodeGlob(t *testing.T) {
+	_, _, err := migrateConfig([]byte(`
+executable_path: "^/srv/api$"
+discovery:
+  exclude_instrument:
+    - exe_path: "/srv/é*"
+  default_exclude_instrument: []
+otel_traces_export:
+  endpoint: http://collector:4317
+`))
+	require.NoError(t, err)
+}
+
 func TestMigrateConfigSupportsDeprecatedPathRegexp(t *testing.T) {
 	output, _, err := migrateConfig([]byte(`
 discovery:
